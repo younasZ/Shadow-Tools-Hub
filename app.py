@@ -101,7 +101,10 @@ def headers(r):
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
     if os.getenv("HTTPS") == "1": r.headers["Strict-Transport-Security"] = "max-age=31536000"
-    if request.path.startswith("/admin"): r.headers["Cache-Control"] = "no-store"
+    if request.path == "/" or request.path.startswith(("/admin", "/tool/", "/download/", "/api/")):
+        r.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        r.headers["Pragma"] = "no-cache"
+        r.headers["Vary"] = "Cookie"
     return r
 
 @app.errorhandler(413)
@@ -165,7 +168,7 @@ def home():
     q, cat = request.args.get("q", "")[:80], request.args.get("cat", "")
     sql, p = "SELECT * FROM tools WHERE status=? AND (name LIKE ? OR short LIKE ?)", [f"%{q}%", f"%{q}%"]
     if cat: sql += " AND category=?"; p.append(cat)
-    get = lambda s: db().execute(sql + " ORDER BY updated DESC", [s] + p).fetchall()
+    get = lambda s: db().execute(sql + " ORDER BY updated DESC, id DESC", [s] + p).fetchall()
     cats = [r["category"] for r in db().execute("SELECT DISTINCT category FROM tools WHERE status!='draft' AND category!=''").fetchall()]
     return render_template("home.html", tools=get("published"), coming=get("coming"), cats=cats, q=q, cat=cat)
 
@@ -205,18 +208,29 @@ def ask():
     has = lambda *w: any(x in q for x in w)
     names = lambda s: ", ".join(r["name"] for r in rows if r["status"] == s) or "none yet"
     contact = f"You can message the owner on WhatsApp: +{WHATSAPP}."
-    t = next((r for r in sorted(rows, key=lambda r: -len(r["name"])) if r["name"].lower() in q), None)
+    normalized = re.sub(r"[^a-z0-9]+", " ", q).strip()
+    t = next((r for r in sorted(rows, key=lambda r: -len(r["name"]))
+              if re.sub(r"[^a-z0-9]+", " ", r["name"].lower()).strip() in normalized), None)
     if t:
         if t["status"] == "coming": a = f"{t['name']} is coming soon. {t['short']}"
-        elif has("install", "setup"): a = t["install"] or "No installation steps have been added. " + contact
-        elif has("require", "system", "windows", "linux", "android"): a = t["requirements"] or "Requirements are not listed. " + contact
-        elif has("version", "update", "change"): a = f"Version {t['version'] or 'not listed'}. {t['changelog']}"
-        else: a = f"{t['name']}: {t['short']} Open its page to download it."
+        elif has("install", "setup", "how to use", "how do i use"): a = t["install"] or "No installation steps have been added. " + contact
+        elif has("require", "system", "windows", "linux", "android", "compatible"): a = t["requirements"] or "Requirements are not listed. " + contact
+        elif has("version", "update", "change", "changelog", "latest"): a = f"Version {t['version'] or 'not listed'}. {t['changelog']}"
+        elif has("license", "licence"): a = t["license"] or "A license has not been listed. " + contact
+        elif has("description", "what does", "about"): a = t["description"] or t["short"]
+        else: a = f"{t['name']}: {t['short']} Open /tool/{t['id']} for details and its download."
     elif has("coming", "upcoming", "soon", "future"): a = "Coming soon: " + names("coming")
     elif has("contact", "whatsapp", "number", "owner"): a = contact
-    elif has("download", "install"): a = "Open a tool, press Download, then follow its installation steps."
-    elif has("tool", "available", "list", "software"): a = "Available now: " + names("published")
-    else: a = "I can answer about available tools, coming tools, downloads and requirements. " + contact
+    elif has("download", "install", "get a tool"):
+        a = "Published tools: " + names("published") + ". Open a tool page and press Download."
+    elif has("tool", "available", "list", "software", "catalog", "catalogue"):
+        a = "Available now: " + names("published") + ". Coming soon: " + names("coming")
+    elif has("search", "find"):
+        terms = [part for part in normalized.split() if len(part) > 2 and part not in {"find", "search", "tool", "tools", "for", "about"}]
+        matches = [r["name"] for r in rows if r["status"] == "published" and any(term in (r["name"] + " " + r["short"] + " " + r["description"] + " " + r["category"]).lower() for term in terms)]
+        a = "Matching tools: " + (", ".join(matches) if matches else "none found")
+    elif has("hello", "hi", "hey"): a = "Hi! I can list available tools, find a tool, explain its requirements, version, license, and installation steps."
+    else: a = "I answer questions using the published tool catalog. Ask which tools are available, or ask about a tool's installation, requirements, version, license, or description. " + contact
     return jsonify(a=a)
 
 @app.route("/admin/login", methods=["GET", "POST"])
