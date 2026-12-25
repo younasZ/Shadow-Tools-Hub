@@ -7,7 +7,7 @@ from jinja2 import DictLoader
 from templates import T
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(BASE, "data"); FILES = os.path.join(DATA, "files")
+DATA = os.getenv("DATA_DIR", os.path.join(BASE, "data")); FILES = os.path.join(DATA, "files")
 os.makedirs(FILES, exist_ok=True)
 DB, HASH, KEY = (os.path.join(DATA, n) for n in ("hub.db", "admin.hash", "secret.key"))
 WHATSAPP = "923338334093"
@@ -18,7 +18,7 @@ if not os.path.exists(KEY):
 
 app = Flask(__name__)
 app.jinja_loader = DictLoader(T)
-app.config.update(SECRET_KEY=open(KEY).read(), MAX_CONTENT_LENGTH=int(os.getenv("MAX_MB","90"))*1024*1024,
+app.config.update(SECRET_KEY=os.getenv("SECRET_KEY") or open(KEY).read(), MAX_CONTENT_LENGTH=int(os.getenv("MAX_MB","90"))*1024*1024,
     SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
     SESSION_COOKIE_SECURE=os.getenv("HTTPS") == "1",
     PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=1))
@@ -67,10 +67,16 @@ def headers(r):
 @app.errorhandler(413)
 def too_big(_): return "File is larger than the upload limit.", 413
 
-def stamp():
+def password_hash():
+    value = os.getenv("ADMIN_PASSWORD_HASH")
+    if value: return value
     try:
-        with open(HASH, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
-    except OSError: return None
+        with open(HASH, "r", encoding="utf-8") as f: return f.read()
+    except OSError: return ""
+
+def stamp():
+    value = password_hash()
+    return hashlib.sha256(value.encode()).hexdigest() if value else None
 
 def save_password(p):
     with open(HASH, "w") as f: f.write(ph.hash(p))
@@ -142,7 +148,7 @@ def login():
         if len(attempts[ip]) >= 5: flash("Too many attempts. Try again in 15 minutes.")
         else:
             try:
-                ph.verify(open(HASH).read(), request.form.get("password", ""))
+                ph.verify(password_hash(), request.form.get("password", ""))
                 session.clear(); session.permanent = True; session["owner"] = stamp()
                 return redirect(url_for("dashboard"))
             except Exception:
@@ -209,7 +215,7 @@ def password():
         new = f.get("new", "")
         try:
             if len(attempts[ip]) >= 5: raise ValueError
-            ph.verify(open(HASH).read(), f.get("current", ""))
+            ph.verify(password_hash(), f.get("current", ""))
         except Exception:
             attempts[ip].append(now); flash("Current password is wrong, or too many attempts.")
         else:
