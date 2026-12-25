@@ -1,0 +1,14 @@
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local database, uploaded files, credentials, and environment settings
+data/
+.env
+.env.*
+!.env.example
+
+# Vercel local files
+.vercel/
